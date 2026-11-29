@@ -5,3 +5,4 @@ data/sms_gateway.json
 .venv/
 .streamlit/secrets.toml
 .jsonfile/
+presentation/*.pptx
