@@ -5,6 +5,27 @@ simulated smart-city transport facility. It runs entirely on a laptop in **Simul
 parking sensors, vehicle arrivals and payments are virtual, so you don't need any hardware, paid API or internet
 connection. All amounts are in Indian Rupees (₹) with Indian digit grouping (₹1,23,456.00).
 
+## What this project does
+
+**The problem:** toll plazas and parking areas usually run as two separate, manual systems. Every vehicle stops twice, nobody can see which slots are free, bills are error-prone, and managers have no data to plan for busy hours.
+
+**The solution:** one web app that handles a vehicle from the toll gate to the exit receipt.
+
+- 🚗 **Vehicle entry and toll:** checks the Indian number plate (typed or read by OCR), calculates the toll from vehicle type and route, and simulates FASTag/UPI/Card/Cash payment. The same toll is never charged twice.
+- 🅿️ **Smart parking:** gives the vehicle the best free slot automatically, never double-booked, and shows a live colour-coded slot grid.
+- 🧾 **Exit and billing:** parking fee with a 10-minute free grace period, hourly rates, a daily maximum and 18% GST, then one combined toll + parking receipt.
+- 🤖 **AI:**
+  - Machine learning forecasts parking demand.
+  - It predicts how long each vehicle will stay, so long stays are parked further in.
+  - It flags unusual visits for review.
+  - Each model is tested against a simple baseline and falls back safely when there is not enough data.
+- 📱 **SMS to vehicle owners:** registration, toll-paid and exit receipt messages. They are simulated in the app, or sent as real SMS through an Android phone acting as the gateway.
+- 📊 **Dashboard, reports and admin:** live KPIs, revenue and traffic analytics, CSV export, and editable rates and slots.
+
+**Tech stack:** Python · Streamlit · SQLite · Pandas · Plotly · scikit-learn · EasyOCR/OpenCV (optional)
+
+**Run it:** on Windows, double-click `run.bat`. It installs everything and starts the app. Details are below.
+
 ## Integrated workflow
 
 ```
