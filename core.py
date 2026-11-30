@@ -1840,14 +1840,38 @@ def generate_insights():
 
 
 # --------------------------------------------------------------------------- optional OCR
-def ocr_status():
-    """Returns (available, message). OCR is optional; the system works without it."""
+_OCR_ENGINE = "unchecked"
+OCR_ENGINES = {"easyocr": "EasyOCR (deep learning, most accurate)",
+               "tesseract": "Tesseract (light OCR, used in the online version)"}
+
+
+def ocr_engine():
+    """Which OCR engine is available: 'easyocr' (laptop, preferred), 'tesseract' (light, e.g. Streamlit Cloud
+    via packages.txt) or None. Checked once per process."""
+    global _OCR_ENGINE
+    if _OCR_ENGINE != "unchecked":
+        return _OCR_ENGINE
+    _OCR_ENGINE = None
     try:
         import cv2  # noqa: F401
         import easyocr  # noqa: F401
-        return True, "EasyOCR + OpenCV detected"
-    except Exception as exc:  # ImportError or a broken native install
-        return False, f"OCR libraries not installed ({exc.__class__.__name__}). Enter the number manually."
+        _OCR_ENGINE = "easyocr"
+    except Exception:  # ImportError or a broken native install
+        try:
+            import pytesseract
+            pytesseract.get_tesseract_version()  # the tesseract program itself must be installed too
+            _OCR_ENGINE = "tesseract"
+        except Exception:
+            pass
+    return _OCR_ENGINE
+
+
+def ocr_status():
+    """Returns (available, message). OCR is optional; the system works without it."""
+    engine = ocr_engine()
+    if engine:
+        return True, OCR_ENGINES[engine]
+    return False, "no OCR engine is installed here. Type the number manually."
 
 
 _OCR_READER = None
@@ -1874,15 +1898,22 @@ def _coerce_plate(s):
 
 
 def _find_plate(text):
-    """Longest valid plate inside the OCR text; falls back to look-alike correction. Returns (plate, corrected)."""
-    windows = [text[i:i + n] for n in range(min(len(text), 11), 5, -1) for i in range(len(text) - n + 1)]
-    for w in windows:
-        if validate_reg(w)[0]:
-            return w, False
-    for w in windows:
-        fixed = _coerce_plate(w)
-        if fixed:
-            return fixed, True
+    """Valid Indian plate inside the OCR text. Returns (plate, corrected).
+
+    The longest plate readable as-is wins, unless a longer look-alike-corrected plate EXTENDS it without
+    changing any of its characters - e.g. 'KA05MN432I' -> 'KA05MN4321' (only the misread last character is
+    fixed), but 'INDDL01AB1234' stays 'DL01AB1234' (a 'correction' to 'DD10IAB1234' would alter good text)."""
+    spans = [(i, n) for n in range(min(len(text), 11), 5, -1) for i in range(len(text) - n + 1)]
+    raw = next(((i, n) for i, n in spans if validate_reg(text[i:i + n])[0]), None)
+    fix = next(((i, n, f) for i, n in spans if (f := _coerce_plate(text[i:i + n]))), None)
+    if raw and fix:
+        (ri, rn), (fi, fn, fixed) = raw, fix
+        extends = fn > rn and fi <= ri and fi + fn >= ri + rn and fixed[ri - fi:ri - fi + rn] == text[ri:ri + rn]
+        return (fixed, True) if extends else (text[ri:ri + rn], False)
+    if raw:
+        return text[raw[0]:raw[0] + raw[1]], False
+    if fix:
+        return fix[2], True
     return None, False
 
 
@@ -1905,10 +1936,73 @@ def _reading_order(results):
 
 
 def read_plate(image_bytes):
-    """Read a number plate from an uploaded image with EasyOCR.
+    """Read a number plate from an uploaded image with the best available engine (EasyOCR, else Tesseract).
+    Returns {'plate', 'valid', 'corrected', 'confidence', 'raw', 'engine'}."""
+    engine = ocr_engine()
+    if engine == "easyocr":
+        result = _read_plate_easyocr(image_bytes)
+    elif engine == "tesseract":
+        result = _read_plate_tesseract(image_bytes)
+    else:
+        raise ValueError("No OCR engine is installed here - please type the number.")
+    result["engine"] = engine
+    return result
 
-    Tries a denoised grayscale image, a 2x upscale and the original colour image, and returns the first
-    result that forms a valid Indian registration number (preferring one that needed no correction)."""
+
+def _plate_candidate(words):
+    """words: [(text, confidence 0-1)] in reading order -> the same result shape for every OCR engine."""
+    words = [(normalize_reg(t), c) for t, c in words]
+    words = [(t, c) for t, c in words if t and t != "IND"]  # drop the blue 'IND' strip text
+    if not words:
+        return None
+    joined = "".join(t for t, _ in words)
+    plate, corrected = _find_plate(joined)
+    return {"plate": plate or joined[:11], "valid": plate is not None, "corrected": corrected,
+            "confidence": float(np.mean([c for _, c in words])), "raw": [t for t, _ in words]}
+
+
+def _read_plate_tesseract(image_bytes):
+    """Light OCR for the online version: Tesseract on a few cleaned-up versions of the image
+    (grayscale, 2x upscale, contrast stretch, black/white), trying line and block layouts."""
+    import io
+
+    import pytesseract
+    from PIL import Image, ImageOps, UnidentifiedImageError
+    try:
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(image_bytes))).convert("L")
+    except (UnidentifiedImageError, OSError):
+        raise ValueError("Could not decode the image. Upload a JPG or PNG file.") from None
+    if img.width < 1000:
+        img = img.resize((img.width * 2, img.height * 2), Image.LANCZOS)
+    stretched = ImageOps.autocontrast(img, cutoff=2)
+    cut = int(np.mean(np.asarray(stretched)))
+    variants = [stretched, stretched.point(lambda p: 255 if p > cut else 0), img]
+    allow = "-c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    best = {"plate": "", "valid": False, "corrected": False, "confidence": 0.0, "raw": []}
+    rank = lambda r: (r["valid"], not r["corrected"], r["confidence"])  # noqa: E731
+    for variant in variants:
+        for psm in (6, 7, 11):  # block of text, single line, sparse text
+            data = pytesseract.image_to_data(variant, config=f"--psm {psm} {allow}",
+                                             output_type=pytesseract.Output.DICT)
+            lines = {}
+            for i, text in enumerate(data["text"]):
+                conf = float(data["conf"][i])
+                if text.strip() and conf >= 0:
+                    key = (data["block_num"][i], data["par_num"][i], data["line_num"][i])
+                    lines.setdefault(key, []).append((data["top"][i], data["left"][i], text, conf / 100))
+            ordered = sorted(lines.values(), key=lambda ws: min(w[0] for w in ws))  # top to bottom
+            words = [(t, c) for ws in ordered for _, _, t, c in sorted(ws, key=lambda w: w[1])]  # left to right
+            cand = _plate_candidate(words)
+            if cand and rank(cand) > rank(best):
+                best = cand
+            if best["valid"] and not best["corrected"]:
+                return best
+    return best
+
+
+def _read_plate_easyocr(image_bytes):
+    """EasyOCR: tries a denoised grayscale image, a 2x upscale and the original colour image, and returns
+    the first result that forms a valid Indian registration number (preferring one that needed no correction)."""
     global _OCR_READER
     import cv2
     import easyocr

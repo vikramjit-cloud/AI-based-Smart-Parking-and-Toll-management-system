@@ -547,13 +547,15 @@ def page_entry():
         ocr_ok, ocr_msg = core.ocr_status()
         with st.expander("📷 Optional: number plate image (OCR)", expanded=False):
             img = st.file_uploader("Upload plate image", type=["jpg", "jpeg", "png"], key="plate_img")
-            if not ocr_ok:
-                st.info(f"OCR unavailable - {ocr_msg}  \nInstall with `pip install easyocr opencv-python-headless` "
-                        "(first use downloads EasyOCR model weights once). Manual entry works without it.")
+            if ocr_ok:
+                st.caption(f"OCR engine: {ocr_msg}")
+            else:
+                st.info(f"Plate scanning is not available here - {ocr_msg}  \nOn a laptop, `run.bat` step 4 "
+                        "installs EasyOCR. Typing the number works everywhere.", icon=":material/info:")
             if img is not None:
                 st.image(img, width=320)
                 if ocr_ok and st.button("🔍 Read plate with OCR"):
-                    with st.spinner("Running EasyOCR (first run loads the model, may take a minute)..."):
+                    with st.spinner("Reading the plate (the first scan can take longer while the OCR engine loads)..."):
                         res = run_action(core.read_plate, img.getvalue())
                     if res:
                         if res["plate"]:

@@ -557,6 +557,51 @@ def test_plate_text_parsing():
     assert core._find_plate("DLO1AB1Z34") == ("DL01AB1234", True)  # O->0, Z->2 by position
     assert core._find_plate("22BH1234AA") == ("22BH1234AA", False)
     assert core._find_plate("HELLOWORLD") == (None, False)
+    # A full plate with one misread last character beats a truncated-but-valid one ...
+    assert core._find_plate("KA05MN432I") == ("KA05MN4321", True)
+    # ... but a 'correction' that would change already-readable characters is rejected ('DD' is a real state code)
+    assert core._find_plate("INDDL01AB1234") == ("DL01AB1234", False)
+
+
+def test_tesseract_light_ocr_logic():
+    """Online OCR path (Tesseract) with a simulated pytesseract: reading order, 'IND' strip, look-alike fix."""
+    import types
+    pages = []  # each call returns the next fake Tesseract page; words are (text, conf, block, line, top, left)
+
+    def image_to_data(image, config="", output_type=None):
+        words = pages.pop(0) if pages else []
+        keys = ["text", "conf", "block_num", "par_num", "line_num", "top", "left"]
+        out = {k: [] for k in keys}
+        for text, conf, block, line, top, left in words:
+            for k, v in zip(keys, [text, conf, block, 1, line, top, left]):
+                out[k].append(v)
+        return out
+
+    fake = types.SimpleNamespace(image_to_data=image_to_data, Output=types.SimpleNamespace(DICT="dict"),
+                                 get_tesseract_version=lambda: "5.3")
+    saved_module, saved_engine = sys.modules.get("pytesseract"), core._OCR_ENGINE
+    sys.modules["pytesseract"], core._OCR_ENGINE = fake, "tesseract"
+    folder = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sample_plates")
+    image = open(os.path.join(folder, "4_twoline_KA05MN4321.png"), "rb").read()
+    try:
+        assert core.ocr_status()[0] and "Tesseract" in core.ocr_status()[1]
+        # Two-line plate given out of order, with the IND strip and 'I' read instead of '1'
+        pages.append([("MN432I", 91, 1, 2, 120, 90), ("KA05", 95, 1, 1, 40, 100), ("IND", 60, 1, 1, 50, 10)])
+        res = core.read_plate(image)
+        assert res["engine"] == "tesseract" and res["plate"] == "KA05MN4321" and res["valid"] and res["corrected"]
+        assert "IND" not in res["raw"] and res["raw"][0] == "KA05"
+        # A clean read on a later attempt wins and stops further attempts early
+        pages.extend([[("K4O5", 40, 1, 1, 40, 100)], [("KA05", 97, 1, 1, 40, 100), ("MN4321", 96, 1, 2, 120, 90)]])
+        res = core.read_plate(image)
+        assert res["plate"] == "KA05MN4321" and not res["corrected"] and abs(res["confidence"] - 0.965) < 1e-9
+        assert pages == []  # stopped as soon as the clean result was found
+        expect_error(core.read_plate, b"not an image", text="decode")
+    finally:
+        core._OCR_ENGINE = saved_engine
+        if saved_module is None:
+            sys.modules.pop("pytesseract", None)
+        else:
+            sys.modules["pytesseract"] = saved_module
 
 
 def test_ocr_on_sample_plates():

@@ -162,6 +162,15 @@ days of realistic sample history (about 3,000 visits) plus vehicles that are cur
 pip install easyocr opencv-python-headless
 ```
 
+**Two OCR engines.** The app uses whichever is available and shows the active engine on the Vehicle Entry page:
+
+| Where | Engine | How it gets installed |
+|---|---|---|
+| Laptop | **EasyOCR** (deep learning, most accurate) | `run.bat` step 4, or the command above |
+| Online (Streamlit Cloud) | **Tesseract** (light) | Automatically: `packages.txt` installs the Tesseract program and `requirements.txt` installs `pytesseract` |
+
+Tesseract is less accurate than EasyOCR on blurry or angled photos, so the operator always checks the plate before admitting the vehicle. Both engines use the same Indian-plate rules: state codes, two-line plates, removing the "IND" strip text, and fixing look-alike characters.
+
 OCR is optional. Without it, the Vehicle Entry page shows a notice and you type the number manually. EasyOCR
 pulls in PyTorch (a large download, CPU build is fine). The first time you read a plate, it also downloads its
 model weights (about 100 MB, a few minutes), so that one read needs internet. After that it works offline and
