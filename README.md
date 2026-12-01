@@ -87,11 +87,20 @@ It runs these steps one by one and explains each:
    - It then continues setup in the same window.
 2. Creates a private environment (`.venv`).
 3. Installs the packages. The first time takes a few minutes and needs internet.
-4. Optionally installs OCR. It asks, and defaults to No.
-5. Optionally runs the self-test. It asks, and defaults to No.
+4. Optionally installs OCR (about 1 GB). It asks **only once**, and defaults to No.
+5. Optionally runs the self-test, only when you start it with `run.bat --test`.
 6. Starts the app at http://localhost:8501. If that port is busy, it uses the next one and prints the address.
 
-Running it again is fast, because finished steps are reused. A `.venv` copied from another laptop is detected and rebuilt. `run.bat --check` does steps 1–5 without questions and without starting the app.
+**The first run is the slow one** (a few minutes), because it downloads about 60 packages. **Later runs start in about 8 seconds:** packages are only reinstalled when `requirements.txt` changes, and the OCR question is never asked again.
+
+| Command | What it does |
+|---|---|
+| `run.bat` | Normal start |
+| `run.bat --test` | Also runs the self-test (1–2 minutes) before starting |
+| `run.bat --check` | Installs and runs the self-test, without starting the app and without questions |
+| `run.bat --reinstall` | Forces the packages to be installed again |
+
+A `.venv` copied from another laptop is detected and rebuilt.
 
 On a new Wi-Fi network, the phone's address for real SMS may change. Update it under **Admin Panel → SMS outbox**.
 

@@ -3,15 +3,24 @@ REM ===========================================================================
 REM  AI-Powered Smart Parking and Toll Management System - one-click setup + run
 REM  Double-click this file on any Windows laptop. It runs the steps one by one:
 REM    1. check Python (offers to install Python 3.12 if it is missing)   2. create a private environment (.venv)
-REM    3. install packages   4. optional extras   5. optional self-test   6. start the app
-REM  Re-running is safe: finished steps are detected and skipped where possible.
-REM  Use "run.bat --check" to do steps 1-5 without prompts and without starting the app.
+REM    3. install packages   4. optional OCR (asked once)   5. optional self-test   6. start the app
+REM  The first run downloads the packages (a few minutes). Later runs skip everything that is done,
+REM  so the app starts in a few seconds.
+REM    run.bat              normal start
+REM    run.bat --test       also run the self-test (1-2 minutes) before starting
+REM    run.bat --check      install + self-test, do not start the app, no questions
+REM    run.bat --reinstall  force the packages to be installed again
 REM ===========================================================================
 setlocal EnableExtensions
 cd /d "%~dp0"
 title SmartPark ^& Toll - setup and run
 set "CHECK_ONLY="
+set "RUN_TESTS="
+set "REINSTALL="
 if /i "%~1"=="--check" set "CHECK_ONLY=1"
+if /i "%~1"=="--check" set "RUN_TESTS=1"
+if /i "%~1"=="--test" set "RUN_TESTS=1"
+if /i "%~1"=="--reinstall" set "REINSTALL=1"
 
 echo.
 echo ============================================================
@@ -49,42 +58,54 @@ if not exist "%VPY%" (
 
 REM ---------------------------------------------------------------- step 3
 echo.
-echo [Step 3/6] Installing the required packages (first time: a few minutes, needs internet)...
-"%VPY%" -m pip install --upgrade pip --quiet --disable-pip-version-check
-if errorlevel 1 goto :fail
-"%VPY%" -m pip install -r requirements.txt --quiet --disable-pip-version-check
-if errorlevel 1 goto :fail
-"%VPY%" -c "import streamlit, pandas, numpy, plotly, sklearn; print('           Installed: streamlit', streamlit.__version__, '| pandas', pandas.__version__, '| scikit-learn', sklearn.__version__)"
-if errorlevel 1 goto :fail
+echo [Step 3/6] Required packages...
+REM A copy of requirements.txt is stored in .venv after a successful install. If it is identical to the
+REM current file, nothing has changed and the (slow) pip check is skipped.
+set "REQ_STAMP=%CD%\.venv\requirements.installed.txt"
+set "NEED_INSTALL=1"
+if defined REINSTALL goto :packages
+if not exist "%REQ_STAMP%" goto :packages
+fc /b requirements.txt "%REQ_STAMP%" >nul 2>nul
+if not errorlevel 1 set "NEED_INSTALL="
+:packages
+if not defined NEED_INSTALL (
+    echo            Already installed - skipping. Use run.bat --reinstall to force a reinstall.
+) else (
+    echo            Installing - the first time takes a few minutes and needs internet...
+    "%VPY%" -m pip install -r requirements.txt --quiet --disable-pip-version-check
+    if errorlevel 1 goto :fail
+    "%VPY%" -c "import streamlit, pandas, numpy, plotly, sklearn; print('           Installed: streamlit', streamlit.__version__, '| pandas', pandas.__version__, '| scikit-learn', sklearn.__version__)"
+    if errorlevel 1 goto :fail
+    copy /y requirements.txt "%REQ_STAMP%" >nul
+)
 
 REM ---------------------------------------------------------------- step 4
 echo.
 echo [Step 4/6] Optional: number-plate OCR (EasyOCR, large download about 1 GB)
-"%VPY%" -c "import easyocr, cv2" >nul 2>nul
-if not errorlevel 1 (
-    echo            OCR is already installed
+if exist ".venv\ocr_asked" (
+    echo            Already decided on an earlier run - skipping. To install it later, run:
+    echo            .venv\Scripts\python.exe -m pip install easyocr opencv-python-headless
 ) else if defined CHECK_ONLY (
     echo            Skipped in --check mode. The app works without OCR - plates are typed manually.
 ) else (
-    choice /C YN /N /T 15 /D N /M "           Install OCR now? [Y/N] (default N in 15 s): "
+    choice /C YN /N /T 10 /D N /M "           Install OCR now? Asked only once. [Y/N] (default N in 10 s): "
     if errorlevel 2 (
         echo            Skipped. The app works without OCR - plates are typed manually.
     ) else (
         "%VPY%" -m pip install easyocr opencv-python-headless --disable-pip-version-check
         if errorlevel 1 echo            OCR install failed - continuing without it.
     )
+    echo asked> ".venv\ocr_asked"
 )
 
 REM ---------------------------------------------------------------- step 5
 echo.
-echo [Step 5/6] Optional: self-test of the whole workflow (about 1-2 minutes)
-if defined CHECK_ONLY goto :runtests
-choice /C YN /N /T 15 /D N /M "           Run the self-test now? [Y/N] (default N in 15 s): "
-if errorlevel 2 (
-    echo            Skipped.
-    goto :afterTests
-)
+echo [Step 5/6] Optional: self-test of the whole workflow
+if defined RUN_TESTS goto :runtests
+echo            Skipped. Run it with:  run.bat --test   (takes 1-2 minutes)
+goto :afterTests
 :runtests
+echo            Running the self-test (1-2 minutes)...
 set "PYTHONIOENCODING=utf-8"
 "%VPY%" -W ignore tests\test_workflow.py
 if errorlevel 1 (
